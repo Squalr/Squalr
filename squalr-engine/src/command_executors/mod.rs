@@ -13,6 +13,7 @@ pub mod registry;
 pub mod scan;
 pub mod scan_results;
 pub mod settings;
+pub mod speed_hack;
 pub mod snapshot_region_builder;
 pub mod struct_scan;
 pub mod trackable_tasks;

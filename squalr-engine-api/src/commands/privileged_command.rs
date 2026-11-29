@@ -8,6 +8,7 @@ use crate::commands::registry::registry_command::RegistryCommand;
 use crate::commands::scan::scan_command::ScanCommand;
 use crate::commands::scan_results::scan_results_command::ScanResultsCommand;
 use crate::commands::settings::settings_command::SettingsCommand;
+use crate::commands::speed_hack::speed_hack_command::SpeedHackCommand;
 use crate::commands::struct_scan::struct_scan_command::StructScanCommand;
 use crate::commands::trackable_tasks::trackable_tasks_command::TrackableTasksCommand;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ pub enum PrivilegedCommand {
     PointerScan(PointerScanCommand),
     StructScan(StructScanCommand),
     Settings(SettingsCommand),
+    SpeedHack(SpeedHackCommand),
     TrackableTasks(TrackableTasksCommand),
 }
 

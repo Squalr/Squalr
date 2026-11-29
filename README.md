@@ -97,6 +97,7 @@ Long term, we do wish to integrate into the AI landscape, in a manner that actua
 - [X] Array scans, including arrays of primitives (ie u8[], i32[], string_utf8[])
 - [X] String scans
 - [X] Struct viewer
+- [X] Speed Hack controls (Windows only for now)
 - [X] Dockable window system
 - [ ] Struct scans
 - [X] Pointer scans

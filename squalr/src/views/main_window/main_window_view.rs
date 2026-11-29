@@ -19,6 +19,7 @@ use crate::views::process_selector::process_selector_view::ProcessSelectorView;
 use crate::views::process_selector::view_data::process_selector_view_data::ProcessSelectorViewData;
 use crate::views::project_explorer::project_explorer_view::ProjectExplorerView;
 use crate::views::settings::settings_view::SettingsView;
+use crate::views::speed_hack::speed_hack_view::SpeedHackView;
 use crate::views::struct_viewer::struct_viewer_view::StructViewerView;
 use crate::views::struct_viewer::view_data::struct_viewer_view_data::StructViewerViewData;
 use crate::views::symbol_layout_editor::symbol_layout_editor_view::SymbolLayoutEditorView;
@@ -102,6 +103,15 @@ impl MainWindowView {
             StructViewerView::new(app_context_for_struct_viewer.clone()),
             Rc::new("Details Viewer".to_string()),
             Rc::new(StructViewerView::WINDOW_ID.to_string()),
+        );
+
+        let app_context_for_speed_hack = app_context.clone();
+        let speed_hack_view = DockedWindowView::new(
+            app_context_for_speed_hack.clone(),
+            dock_view_data.clone(),
+            SpeedHackView::new(app_context_for_speed_hack.clone()),
+            Rc::new("Speed Hack".to_string()),
+            Rc::new(SpeedHackView::WINDOW_ID.to_string()),
         );
 
         let app_context_for_symbol_layout_editor = app_context.clone();
@@ -207,6 +217,7 @@ impl MainWindowView {
             Box::new(output_view),
             Box::new(settings_view),
             Box::new(struct_viewer_view),
+            Box::new(speed_hack_view),
             Box::new(symbol_layout_editor_view),
             Box::new(symbol_resolver_editor_view),
             Box::new(memory_viewer_view),

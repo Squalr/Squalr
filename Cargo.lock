@@ -3098,6 +3098,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "minhook"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "455e088cb1600ffa5f1524c9702c9eeb0ba3604e0f4932efa165b99973272a8d"
+dependencies = [
+ "cc",
+ "tracing",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5185,6 +5195,7 @@ dependencies = [
  "squalr-engine-projects",
  "squalr-engine-scanning",
  "squalr-engine-session",
+ "squalr-engine-targets",
  "tempfile",
  "thiserror 2.0.18",
  "ureq",
@@ -5289,6 +5300,7 @@ dependencies = [
  "serde_json",
  "squalr-engine-api",
  "squalr-engine-targets",
+ "squalr-speed-hack",
  "sysinfo",
  "thiserror 2.0.18",
  "windows-sys 0.61.2",
@@ -5378,6 +5390,14 @@ version = "0.4.0"
 dependencies = [
  "squalr-engine-api",
  "squalr-engine-targets-native",
+]
+
+[[package]]
+name = "squalr-speed-hack"
+version = "0.4.0"
+dependencies = [
+ "minhook",
+ "windows 0.61.3",
 ]
 
 [[package]]
