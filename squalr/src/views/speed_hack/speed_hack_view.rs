@@ -333,7 +333,11 @@ impl Widget for SpeedHackView {
                         view_state.status_message = Some("The payload returned an invalid multiplier.".to_string());
                     }
                     Err(error) => {
-                        view_state.status_message = Some(format!("Unable to read speed state: {error}"));
+                        if !view_state.payload_loaded && !view_state.payload_injection_pending {
+                            view_state.status_message = Some("Status: Click the [Inject DLL] button to enable speed hack.".to_string());
+                        } else {
+                            view_state.status_message = Some(format!("Unable to read speed state: {error}"));
+                        }
                     }
                 });
             });
