@@ -112,6 +112,13 @@ pub trait MemoryWriteProvider: Send + Sync {
 }
 
 pub trait SpeedHackProvider: Send + Sync {
+    fn inject_payload(
+        &self,
+        _process_info: &OpenedProcessInfo,
+    ) -> Result<(), String> {
+        Err("This target provider does not support Speed Hack payload injection.".to_string())
+    }
+
     fn get_multiplier(
         &self,
         process_info: &OpenedProcessInfo,

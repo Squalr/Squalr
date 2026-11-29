@@ -5,6 +5,22 @@ use squalr_engine_targets::SpeedHackProvider;
 pub struct SpeedHackController;
 
 impl SpeedHackProvider for SpeedHackController {
+    fn inject_payload(
+        &self,
+        process_info: &OpenedProcessInfo,
+    ) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        {
+            super::speed_hack_payload_injector::inject_payload(process_info)
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = process_info;
+            Err("Speed Hack payload injection is only available on Windows.".to_string())
+        }
+    }
+
     fn get_multiplier(
         &self,
         process_info: &OpenedProcessInfo,

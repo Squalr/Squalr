@@ -11,8 +11,11 @@ use epaint::{CornerRadius, Margin, Stroke, StrokeKind, vec2};
 use squalr_engine_api::{dependency_injection::dependency::Dependency, structures::processes::opened_process_info::OpenedProcessInfo};
 use std::sync::{Arc, RwLock};
 
-use super::speed_hack_backend::{MAXIMUM_MULTIPLIER, MINIMUM_MULTIPLIER, PRESET_MULTIPLIERS, SpeedHackBackend};
+use super::speed_hack_backend::SpeedHackBackend;
 
+const PRESET_MULTIPLIERS: [f64; 12] = [0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 25.0, 50.0, 100.0];
+const MINIMUM_MULTIPLIER: f64 = 0.0;
+const MAXIMUM_MULTIPLIER: f64 = 10_000.0;
 const VIEW_CONTENT_PADDING: f32 = 12.0;
 const SPEED_CONTROL_COLUMN_WIDTH: f32 = 112.0;
 const SPEED_CONTROL_INPUT_MARGIN: Margin = Margin::symmetric(4, 2);
@@ -21,7 +24,7 @@ const SPEED_CONTROL_INPUT_MARGIN: Margin = Margin::symmetric(4, 2);
 pub struct SpeedHackView {
     app_context: Arc<AppContext>,
     process_selector_view_data: Dependency<ProcessSelectorViewData>,
-    backend: Arc<dyn SpeedHackBackend>,
+    backend: SpeedHackBackend,
     view_state: Arc<RwLock<SpeedHackViewState>>,
 }
 
@@ -47,6 +50,8 @@ struct SpeedHackViewState {
     current_multiplier: f64,
     preset_index: usize,
     custom_multiplier_text: String,
+    payload_loaded: bool,
+    payload_injection_pending: bool,
     status_message: Option<String>,
 }
 
@@ -57,13 +62,18 @@ impl Default for SpeedHackViewState {
             current_multiplier: 1.0,
             preset_index: 3,
             custom_multiplier_text: "1".to_string(),
+            payload_loaded: false,
+            payload_injection_pending: false,
             status_message: None,
         }
     }
 }
 
 impl SpeedHackViewState {
-    fn sync_process(&mut self, opened_process: &OpenedProcessInfo) -> bool {
+    fn sync_process(
+        &mut self,
+        opened_process: &OpenedProcessInfo,
+    ) -> bool {
         let process_key = (opened_process.get_process_id_raw(), opened_process.get_handle());
         if self.active_process_key == Some(process_key) {
             return false;
@@ -71,11 +81,16 @@ impl SpeedHackViewState {
 
         self.active_process_key = Some(process_key);
         self.update_display_multiplier(1.0);
+        self.payload_loaded = false;
+        self.payload_injection_pending = false;
         self.status_message = Some("Reading the selected process speed state.".to_string());
         true
     }
 
-    fn apply_multiplier(&mut self, multiplier: f64) -> bool {
+    fn apply_multiplier(
+        &mut self,
+        multiplier: f64,
+    ) -> bool {
         if !Self::is_valid_multiplier(multiplier) {
             self.status_message = Some(format!(
                 "Multiplier must be a finite value between {MINIMUM_MULTIPLIER} and {MAXIMUM_MULTIPLIER}."
@@ -176,10 +191,31 @@ impl Widget for SpeedHackView {
                 .color(theme.foreground),
         );
         content_user_interface.label(
-            RichText::new("Requires the Squalr Speed Hack payload to be loaded in this process.")
+            RichText::new("Speed hack requires DLL injection into the process code. Be sure to save your game first in case of issues.")
                 .font(theme.font_library.font_noto_sans.font_normal.clone())
                 .color(theme.foreground_preview),
         );
+        let mut inject_payload_requested = false;
+        content_user_interface.horizontal(|user_interface| {
+            let injection_is_enabled = !view_state.payload_injection_pending;
+            inject_payload_requested = user_interface
+                .add_enabled_ui(injection_is_enabled, |user_interface| {
+                    add_text_button(user_interface, theme, "Inject DLL", SPEED_CONTROL_COLUMN_WIDTH).clicked()
+                })
+                .inner;
+            if view_state.payload_loaded {
+                user_interface.add_space(8.0);
+                user_interface.label(
+                    RichText::new("Payload loaded.")
+                        .font(theme.font_library.font_noto_sans.font_normal.clone())
+                        .color(theme.foreground_preview),
+                );
+            }
+        });
+        if inject_payload_requested {
+            view_state.payload_injection_pending = true;
+            view_state.status_message = Some("Loading the Squalr Speed Hack payload.".to_string());
+        }
         content_user_interface.add_space(4.0);
         content_user_interface.label(
             RichText::new(format!("Current Multiplier: {}x", view_state.current_multiplier))
@@ -284,12 +320,13 @@ impl Widget for SpeedHackView {
 
         drop(view_state);
 
-        if should_read_multiplier && multiplier_to_apply.is_none() {
+        if should_read_multiplier && multiplier_to_apply.is_none() && !inject_payload_requested {
             let view_state_for_callback = self.view_state.clone();
             let read_was_dispatched = self.backend.get_multiplier(move |result| {
                 update_view_state_for_process(&view_state_for_callback, process_key, move |view_state| match result {
                     Ok(multiplier) if SpeedHackViewState::is_valid_multiplier(multiplier) => {
                         view_state.update_display_multiplier(multiplier);
+                        view_state.payload_loaded = true;
                         view_state.status_message = None;
                     }
                     Ok(_) => {
@@ -303,6 +340,54 @@ impl Widget for SpeedHackView {
             if !read_was_dispatched {
                 update_view_state_for_process(&self.view_state, process_key, |view_state| {
                     view_state.status_message = Some("Unable to dispatch the speed state read request.".to_string());
+                });
+            }
+        }
+
+        if inject_payload_requested {
+            let view_state_for_callback = self.view_state.clone();
+            let backend_for_callback = self.backend.clone();
+            let injection_was_dispatched = self.backend.inject_payload(move |result| match result {
+                Ok(()) => {
+                    update_view_state_for_process(&view_state_for_callback, process_key, |view_state| {
+                        view_state.payload_loaded = true;
+                        view_state.payload_injection_pending = false;
+                        view_state.status_message = Some("Payload loaded; refreshing the multiplier.".to_string());
+                    });
+
+                    let view_state_for_read_callback = view_state_for_callback.clone();
+                    let read_was_dispatched = backend_for_callback.get_multiplier(move |result| {
+                        update_view_state_for_process(&view_state_for_read_callback, process_key, move |view_state| match result {
+                            Ok(multiplier) if SpeedHackViewState::is_valid_multiplier(multiplier) => {
+                                view_state.update_display_multiplier(multiplier);
+                                view_state.payload_loaded = true;
+                                view_state.status_message = Some("Squalr Speed Hack payload loaded.".to_string());
+                            }
+                            Ok(_) => {
+                                view_state.status_message = Some("The payload returned an invalid multiplier.".to_string());
+                            }
+                            Err(error) => {
+                                view_state.status_message = Some(format!("Payload loaded, but unable to read speed state: {error}"));
+                            }
+                        });
+                    });
+                    if !read_was_dispatched {
+                        update_view_state_for_process(&view_state_for_callback, process_key, |view_state| {
+                            view_state.status_message = Some("Payload loaded, but unable to dispatch the multiplier read request.".to_string());
+                        });
+                    }
+                }
+                Err(error) => {
+                    update_view_state_for_process(&view_state_for_callback, process_key, move |view_state| {
+                        view_state.payload_injection_pending = false;
+                        view_state.status_message = Some(format!("Unable to load Squalr Speed Hack payload: {error}"));
+                    });
+                }
+            });
+            if !injection_was_dispatched {
+                update_view_state_for_process(&self.view_state, process_key, |view_state| {
+                    view_state.payload_injection_pending = false;
+                    view_state.status_message = Some("Unable to dispatch the payload load request.".to_string());
                 });
             }
         }

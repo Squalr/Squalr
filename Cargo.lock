@@ -5195,6 +5195,7 @@ dependencies = [
  "squalr-engine-projects",
  "squalr-engine-scanning",
  "squalr-engine-session",
+ "squalr-engine-targets",
  "tempfile",
  "thiserror 2.0.18",
  "ureq",

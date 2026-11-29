@@ -48,6 +48,9 @@ pub fn handle_privileged_engine_response(response: PrivilegedCommandResponse) {
         PrivilegedCommandResponse::ProjectItems(response) => {
             log::debug!("Unhandled project items response: {:?}", response);
         }
+        PrivilegedCommandResponse::SpeedHack(response) => {
+            log::debug!("Unhandled speed hack response: {:?}", response);
+        }
         PrivilegedCommandResponse::TrackableTasks(response) => {
             log::debug!("Unhandled trackable tasks response: {:?}", response);
         }

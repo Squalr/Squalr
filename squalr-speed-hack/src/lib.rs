@@ -23,7 +23,10 @@ impl SharedSpeedState {
     }
 
     pub fn read_multiplier(&self) -> Result<f64, String> {
-        match self.initialization_status.load(std::sync::atomic::Ordering::Acquire) {
+        match self
+            .initialization_status
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             INITIALIZATION_READY => {
                 let multiplier = self.multiplier();
                 if is_valid_multiplier(multiplier) {
@@ -45,11 +48,16 @@ impl SharedSpeedState {
         if !is_valid_multiplier(multiplier) {
             return Err("Multiplier must be a finite value between 0 and 10000.".to_string());
         }
-        if self.initialization_status.load(std::sync::atomic::Ordering::Acquire) != INITIALIZATION_READY {
+        if self
+            .initialization_status
+            .load(std::sync::atomic::Ordering::Acquire)
+            != INITIALIZATION_READY
+        {
             return self.read_multiplier().map(|_| ());
         }
 
-        self.multiplier_bits.store(multiplier.to_bits(), std::sync::atomic::Ordering::Release);
+        self.multiplier_bits
+            .store(multiplier.to_bits(), std::sync::atomic::Ordering::Release);
         Ok(())
     }
 }
@@ -78,7 +86,9 @@ mod tests {
     #[test]
     fn shared_state_reads_and_updates_a_valid_multiplier() {
         let shared_state = SharedSpeedState::new(1.0);
-        shared_state.initialization_status.store(INITIALIZATION_READY, Ordering::Release);
+        shared_state
+            .initialization_status
+            .store(INITIALIZATION_READY, Ordering::Release);
 
         assert_eq!(shared_state.read_multiplier(), Ok(1.0));
         assert_eq!(shared_state.set_multiplier(5.0), Ok(()));
@@ -90,6 +100,58 @@ mod tests {
     #[test]
     fn shared_state_mapping_name_is_process_scoped() {
         assert_eq!(shared_state_mapping_name(17), "Local\\SqualrSpeedHack_17");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn shared_mapping_controller_reads_and_writes_the_current_process_state() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{INITIALIZATION_READY, read_multiplier, set_multiplier, shared_state_mapping_name};
+        use std::sync::atomic::Ordering;
+        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_ALL_ACCESS, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile};
+        use windows::core::PCWSTR;
+
+        let process_id = std::process::id();
+        let mapping_name = shared_state_mapping_name(process_id);
+        let mapping_name: Vec<u16> = mapping_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mapping_handle = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                std::mem::size_of::<SharedSpeedState>() as u32,
+                PCWSTR(mapping_name.as_ptr()),
+            )?
+        };
+        let mapping_view = unsafe { MapViewOfFile(mapping_handle, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<SharedSpeedState>()) };
+        if mapping_view.Value.is_null() {
+            unsafe { CloseHandle(mapping_handle)? };
+            return Err("Failed to map test speed state.".into());
+        }
+
+        unsafe {
+            mapping_view
+                .Value
+                .cast::<SharedSpeedState>()
+                .write(SharedSpeedState::new(1.0));
+        }
+        let shared_state = unsafe { &*mapping_view.Value.cast::<SharedSpeedState>() };
+        shared_state
+            .initialization_status
+            .store(INITIALIZATION_READY, Ordering::Release);
+
+        let read_result = read_multiplier(process_id)?;
+        assert_eq!(read_result, 1.0);
+        set_multiplier(process_id, 5.0)?;
+        assert_eq!(shared_state.multiplier(), 5.0);
+
+        unsafe {
+            UnmapViewOfFile(mapping_view)?;
+            CloseHandle(mapping_handle)?;
+        }
+
+        Ok(())
     }
 }
 
@@ -103,6 +165,10 @@ pub fn set_multiplier(
     process_id: u32,
     multiplier: f64,
 ) -> Result<(), String> {
+    if !is_valid_multiplier(multiplier) {
+        return Err("Multiplier must be a finite value between 0 and 10000.".to_string());
+    }
+
     with_shared_speed_state(process_id, |shared_state| shared_state.set_multiplier(multiplier))
 }
 
@@ -112,7 +178,7 @@ fn with_shared_speed_state<T>(
     operation: impl FnOnce(&SharedSpeedState) -> Result<T, String>,
 ) -> Result<T, String> {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Memory::{FILE_MAP_ALL_ACCESS, OpenFileMappingW, MapViewOfFile, UnmapViewOfFile};
+    use windows::Win32::System::Memory::{FILE_MAP_ALL_ACCESS, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile};
     use windows::core::PCWSTR;
 
     let mapping_name = shared_state_mapping_name(process_id);
@@ -163,12 +229,11 @@ mod windows_payload {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
     use windows::Win32::Foundation::{BOOL, CloseHandle, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, HANDLE, HINSTANCE, INVALID_HANDLE_VALUE};
+    use windows::Win32::System::Diagnostics::Debug::OutputDebugStringA;
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
     use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_ALL_ACCESS, MapViewOfFile, PAGE_READWRITE};
     use windows::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
-    use windows::Win32::System::Threading::{
-        CreateThread, GetCurrentProcessId, PTIMERAPCROUTINE, REASON_CONTEXT, THREAD_CREATION_FLAGS,
-    };
+    use windows::Win32::System::Threading::{CreateThread, GetCurrentProcessId, PTIMERAPCROUTINE, REASON_CONTEXT, THREAD_CREATION_FLAGS};
     use windows::Win32::UI::WindowsAndMessaging::TIMERPROC;
     use windows::core::{PCSTR, PCWSTR, s, w};
 
@@ -192,7 +257,10 @@ mod windows_payload {
             }
         }
 
-        fn scale(&self, real_now: i64) -> i64 {
+        fn scale(
+            &self,
+            real_now: i64,
+        ) -> i64 {
             if self.initialized.swap(1, Ordering::AcqRel) == 0 {
                 self.base_real.store(real_now, Ordering::Relaxed);
                 self.base_virtual.store(real_now, Ordering::Relaxed);
@@ -251,11 +319,7 @@ mod windows_payload {
             return 1.0;
         };
         let speed = shared_state.multiplier();
-        if speed.is_finite() && (0.0..=10_000.0).contains(&speed) {
-            speed
-        } else {
-            1.0
-        }
+        if speed.is_finite() && (0.0..=10_000.0).contains(&speed) { speed } else { 1.0 }
     }
 
     fn scale_duration_ms(milliseconds: u32) -> u32 {
@@ -322,8 +386,7 @@ mod windows_payload {
 
     unsafe extern "system" fn hooked_precise_ft(file_time: *mut FILETIME) {
         type GetSystemTimePreciseAsFileTime = unsafe extern "system" fn(*mut FILETIME);
-        let original: GetSystemTimePreciseAsFileTime =
-            unsafe { std::mem::transmute(ORIG_PRECISE_FT.load(Ordering::Relaxed) as *const c_void) };
+        let original: GetSystemTimePreciseAsFileTime = unsafe { std::mem::transmute(ORIG_PRECISE_FT.load(Ordering::Relaxed) as *const c_void) };
         let mut real_file_time = FILETIME::default();
         unsafe { original(&mut real_file_time) };
         if !file_time.is_null() {
@@ -343,12 +406,7 @@ mod windows_payload {
         elapse: u32,
         timer_proc: TIMERPROC,
     ) -> usize {
-        type SetTimer = unsafe extern "system" fn(
-            windows::Win32::Foundation::HWND,
-            usize,
-            u32,
-            TIMERPROC,
-        ) -> usize;
+        type SetTimer = unsafe extern "system" fn(windows::Win32::Foundation::HWND, usize, u32, TIMERPROC) -> usize;
         let original: SetTimer = unsafe { std::mem::transmute(ORIG_SET_TIMER.load(Ordering::Relaxed) as *const c_void) };
         unsafe { original(window, event_id, scale_duration_ms(elapse), timer_proc) }
     }
@@ -374,7 +432,9 @@ mod windows_payload {
                 raw_due_time
             })
         };
-        let due_time_pointer = scaled_due_time.as_ref().map_or(std::ptr::null(), |value| value as *const i64);
+        let due_time_pointer = scaled_due_time
+            .as_ref()
+            .map_or(std::ptr::null(), |value| value as *const i64);
         let scaled_period = if period > 0 {
             ((period as f64) / speed).round().max(1.0) as i32
         } else {
@@ -392,8 +452,7 @@ mod windows_payload {
         wake_context: *const REASON_CONTEXT,
         tolerable_delay: u32,
     ) -> BOOL {
-        type SetWaitableTimerEx =
-            unsafe extern "system" fn(HANDLE, *const i64, i32, PTIMERAPCROUTINE, *const c_void, *const REASON_CONTEXT, u32) -> BOOL;
+        type SetWaitableTimerEx = unsafe extern "system" fn(HANDLE, *const i64, i32, PTIMERAPCROUTINE, *const c_void, *const REASON_CONTEXT, u32) -> BOOL;
         let original: SetWaitableTimerEx = unsafe { std::mem::transmute(ORIG_WAIT_TIMER_EX.load(Ordering::Relaxed) as *const c_void) };
         let speed = read_target_speed().max(0.001);
         let scaled_due_time = if due_time.is_null() {
@@ -406,32 +465,29 @@ mod windows_payload {
                 raw_due_time
             })
         };
-        let due_time_pointer = scaled_due_time.as_ref().map_or(std::ptr::null(), |value| value as *const i64);
+        let due_time_pointer = scaled_due_time
+            .as_ref()
+            .map_or(std::ptr::null(), |value| value as *const i64);
         let scaled_period = if period > 0 {
             ((period as f64) / speed).round().max(1.0) as i32
         } else {
             period
         };
-        unsafe {
-            original(
-                timer,
-                due_time_pointer,
-                scaled_period,
-                completion,
-                argument,
-                wake_context,
-                tolerable_delay,
-            )
-        }
+        unsafe { original(timer, due_time_pointer, scaled_period, completion, argument, wake_context, tolerable_delay) }
     }
 
-    fn hook_export(module: PCWSTR, procedure: PCSTR, detour: *mut c_void, original_slot: &AtomicU64) -> Result<(), String> {
-        let module_handle = unsafe { GetModuleHandleW(module).or_else(|_| LoadLibraryW(module)) }
-            .map_err(|error| format!("Failed to load a timing API module: {error}"))?;
-        let target_address = unsafe { GetProcAddress(module_handle, procedure) }
-            .ok_or_else(|| format!("Failed to resolve a timing API export: {:?}", procedure))?;
-        let trampoline = unsafe { MinHook::create_hook(target_address as *mut c_void, detour) }
-            .map_err(|error| format!("Failed to create a timing API hook: {error:?}"))?;
+    fn hook_export(
+        module: PCWSTR,
+        procedure: PCSTR,
+        detour: *mut c_void,
+        original_slot: &AtomicU64,
+    ) -> Result<(), String> {
+        let module_handle =
+            unsafe { GetModuleHandleW(module).or_else(|_| LoadLibraryW(module)) }.map_err(|error| format!("Failed to load a timing API module: {error}"))?;
+        let target_address =
+            unsafe { GetProcAddress(module_handle, procedure) }.ok_or_else(|| format!("Failed to resolve a timing API export: {:?}", procedure))?;
+        let trampoline =
+            unsafe { MinHook::create_hook(target_address as *mut c_void, detour) }.map_err(|error| format!("Failed to create a timing API hook: {error:?}"))?;
         original_slot.store(trampoline as u64, Ordering::Release);
         Ok(())
     }
@@ -454,13 +510,18 @@ mod windows_payload {
         let mapping_handle = mapping_handle_result.map_err(|error| format!("Failed to create speed state mapping: {error}"))?;
         let mapping_view = unsafe { MapViewOfFile(mapping_handle, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<SharedSpeedState>()) };
         if mapping_view.Value.is_null() {
-            let _ = unsafe { CloseHandle(mapping_handle) };
+            if let Err(error) = unsafe { CloseHandle(mapping_handle) } {
+                return Err(format!("Failed to close the speed state mapping handle: {error}"));
+            }
             return Err("Failed to map shared speed state.".to_string());
         }
 
         if !mapping_already_exists {
             unsafe {
-                mapping_view.Value.cast::<SharedSpeedState>().write(SharedSpeedState::new(1.0));
+                mapping_view
+                    .Value
+                    .cast::<SharedSpeedState>()
+                    .write(SharedSpeedState::new(1.0));
             }
         }
         let shared_speed_state = unsafe { &*(mapping_view.Value as *const SharedSpeedState) };
@@ -485,12 +546,7 @@ mod windows_payload {
             hook_export(kernel32, s!("Sleep"), hooked_sleep as *mut c_void, &ORIG_SLEEP)?;
             hook_export(user32, s!("SetTimer"), hooked_set_timer as *mut c_void, &ORIG_SET_TIMER)?;
             hook_export(kernel32, s!("SetWaitableTimer"), hooked_wait_timer as *mut c_void, &ORIG_WAIT_TIMER)?;
-            hook_export(
-                kernel32,
-                s!("SetWaitableTimerEx"),
-                hooked_wait_timer_ex as *mut c_void,
-                &ORIG_WAIT_TIMER_EX,
-            )?;
+            hook_export(kernel32, s!("SetWaitableTimerEx"), hooked_wait_timer_ex as *mut c_void, &ORIG_WAIT_TIMER_EX)?;
             unsafe { MinHook::enable_all_hooks() }.map_err(|error| format!("Failed to enable timing API hooks: {error:?}"))?;
             Ok(())
         })();
@@ -513,7 +569,10 @@ mod windows_payload {
 
     unsafe extern "system" fn initialize_speedhack_thread(_parameter: *mut c_void) -> u32 {
         if let Err(error) = setup_speedhack() {
-            let _ = error;
+            let message = format!("Squalr Speed Hack initialization failed: {error}\0");
+            unsafe {
+                OutputDebugStringA(PCSTR(message.as_ptr()));
+            }
         }
         0
     }
@@ -521,26 +580,23 @@ mod windows_payload {
     #[unsafe(no_mangle)]
     #[allow(non_snake_case)]
     pub unsafe extern "system" fn DllMain(
-        module: HINSTANCE,
+        _module: HINSTANCE,
         reason: u32,
         _reserved: *mut c_void,
     ) -> BOOL {
         match reason {
             DLL_PROCESS_ATTACH => {
-                let thread_handle = unsafe {
-                    CreateThread(
-                        None,
-                        0,
-                        Some(initialize_speedhack_thread),
-                        None,
-                        THREAD_CREATION_FLAGS(0),
-                        None,
-                    )
-                };
-                if let Ok(thread_handle) = thread_handle {
-                    let _ = unsafe { CloseHandle(thread_handle) };
-                } else {
-                    let _ = module;
+                let thread_handle = unsafe { CreateThread(None, 0, Some(initialize_speedhack_thread), None, THREAD_CREATION_FLAGS(0), None) };
+                match thread_handle {
+                    Ok(thread_handle) => {
+                        let _ = unsafe { CloseHandle(thread_handle) };
+                    }
+                    Err(error) => {
+                        let message = format!("Squalr Speed Hack initialization thread failed: {error}\0");
+                        unsafe {
+                            OutputDebugStringA(PCSTR(message.as_ptr()));
+                        }
+                    }
                 }
             }
             DLL_PROCESS_DETACH => unsafe {
