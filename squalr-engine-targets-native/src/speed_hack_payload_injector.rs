@@ -82,6 +82,8 @@ pub fn inject_payload(process_info: &OpenedProcessInfo) -> Result<(), String> {
     payload_path_wide.push(0);
     let payload_path_size = payload_path_wide.len() * std::mem::size_of::<u16>();
 
+    // SAFETY: process_handle is the selected process handle, and payload_path_size is nonzero.
+    // Windows returns an allocation owned by that process.
     let remote_path_address = unsafe { VirtualAllocEx(process_handle, std::ptr::null(), payload_path_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
     if remote_path_address.is_null() {
         return Err(format!(
@@ -95,6 +97,8 @@ pub fn inject_payload(process_info: &OpenedProcessInfo) -> Result<(), String> {
     };
 
     let mut bytes_written = 0usize;
+    // SAFETY: the source slice is valid for payload_path_size bytes, and remote_path_address
+    // points to an allocation of that size in process_handle.
     let write_succeeded = unsafe {
         WriteProcessMemory(
             process_handle,
@@ -262,6 +266,8 @@ fn get_remote_load_library_address(
         .checked_add(load_library_offset)
         .ok_or_else(|| "The remote LoadLibraryW address overflowed the target address space.".to_string())?;
 
+    // SAFETY: the x64 target has the same system ABI and matching LoadLibraryW module offset.
+    // Both functions receive one pointer; the remote thread's 32-bit exit code is ignored.
     let load_library_start = unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(*mut c_void) -> u32>(remote_load_library_address) };
     Ok(Some(load_library_start))
 }

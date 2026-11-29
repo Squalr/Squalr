@@ -1,3 +1,5 @@
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
 pub const INITIALIZATION_PENDING: u32 = 0;
@@ -70,6 +72,89 @@ pub fn shared_state_mapping_name(process_id: u32) -> String {
     format!("Local\\SqualrSpeedHack_{}", process_id)
 }
 
+#[cfg(target_os = "windows")]
+struct MappedSpeedState {
+    mapping_handle: windows::Win32::Foundation::HANDLE,
+    mapped_view: windows::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS,
+}
+
+#[cfg(target_os = "windows")]
+impl MappedSpeedState {
+    fn from_owned_handle(
+        mapping_handle: windows::Win32::Foundation::HANDLE,
+        process_id: u32,
+    ) -> Result<Self, String> {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Memory::{FILE_MAP_ALL_ACCESS, MapViewOfFile};
+
+        let mapped_view = unsafe { MapViewOfFile(mapping_handle, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<SharedSpeedState>()) };
+        if mapped_view.Value.is_null() {
+            return match unsafe { CloseHandle(mapping_handle) } {
+                Ok(()) => Err(format!("Failed to map the Speed Hack state for process {process_id}.")),
+                Err(close_error) => Err(format!(
+                    "Failed to map the Speed Hack state for process {process_id}; closing its mapping handle also failed: {close_error}"
+                )),
+            };
+        }
+
+        Ok(Self { mapping_handle, mapped_view })
+    }
+
+    fn state(&self) -> &SharedSpeedState {
+        // SAFETY: Windows maps this view at an allocation-granularity-aligned address, and it
+        // covers the requested SharedSpeedState size. Its atomic fields are zero-initialized by
+        // Windows and thereafter accessed atomically; the view outlives this borrow.
+        unsafe { &*self.mapped_view.Value.cast::<SharedSpeedState>() }
+    }
+
+    fn close(
+        mut self,
+        process_id: u32,
+    ) -> Result<(), String> {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Memory::UnmapViewOfFile;
+
+        let unmap_result = unsafe { UnmapViewOfFile(self.mapped_view) };
+        self.mapped_view.Value = std::ptr::null_mut();
+        let close_result = unsafe { CloseHandle(self.mapping_handle) };
+        self.mapping_handle = windows::Win32::Foundation::HANDLE(std::ptr::null_mut());
+
+        if let Err(error) = unmap_result {
+            return Err(format!("Failed to unmap the Speed Hack state for process {process_id}: {error}"));
+        }
+        if let Err(error) = close_result {
+            return Err(format!("Failed to close the Speed Hack mapping handle for process {process_id}: {error}"));
+        }
+
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for MappedSpeedState {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Diagnostics::Debug::OutputDebugStringA;
+        use windows::Win32::System::Memory::UnmapViewOfFile;
+        use windows::core::PCSTR;
+
+        if !self.mapped_view.Value.is_null()
+            && let Err(error) = unsafe { UnmapViewOfFile(self.mapped_view) }
+        {
+            let message = format!("Failed to unmap a Speed Hack state view: {error}\0");
+            // SAFETY: message is NUL-terminated and remains alive for the duration of the call.
+            unsafe { OutputDebugStringA(PCSTR(message.as_ptr())) };
+        }
+        if !self.mapping_handle.0.is_null()
+            && let Err(error) = unsafe { CloseHandle(self.mapping_handle) }
+        {
+            let message = format!("Failed to close a Speed Hack state mapping handle: {error}\0");
+            // SAFETY: message is NUL-terminated and remains alive for the duration of the call.
+            unsafe { OutputDebugStringA(PCSTR(message.as_ptr())) };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{INITIALIZATION_READY, SharedSpeedState, shared_state_mapping_name};
@@ -107,8 +192,8 @@ mod tests {
     fn shared_mapping_controller_reads_and_writes_the_current_process_state() -> Result<(), Box<dyn std::error::Error>> {
         use super::{INITIALIZATION_READY, read_multiplier, set_multiplier, shared_state_mapping_name};
         use std::sync::atomic::Ordering;
-        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_ALL_ACCESS, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile};
+        use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE};
         use windows::core::PCWSTR;
 
         let process_id = std::process::id();
@@ -124,19 +209,11 @@ mod tests {
                 PCWSTR(mapping_name.as_ptr()),
             )?
         };
-        let mapping_view = unsafe { MapViewOfFile(mapping_handle, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<SharedSpeedState>()) };
-        if mapping_view.Value.is_null() {
-            unsafe { CloseHandle(mapping_handle)? };
-            return Err("Failed to map test speed state.".into());
-        }
-
-        unsafe {
-            mapping_view
-                .Value
-                .cast::<SharedSpeedState>()
-                .write(SharedSpeedState::new(1.0));
-        }
-        let shared_state = unsafe { &*mapping_view.Value.cast::<SharedSpeedState>() };
+        let mapping = super::MappedSpeedState::from_owned_handle(mapping_handle, process_id)?;
+        let shared_state = mapping.state();
+        shared_state
+            .multiplier_bits
+            .store(1.0_f64.to_bits(), Ordering::Relaxed);
         shared_state
             .initialization_status
             .store(INITIALIZATION_READY, Ordering::Release);
@@ -146,10 +223,7 @@ mod tests {
         set_multiplier(process_id, 5.0)?;
         assert_eq!(shared_state.multiplier(), 5.0);
 
-        unsafe {
-            UnmapViewOfFile(mapping_view)?;
-            CloseHandle(mapping_handle)?;
-        }
+        mapping.close(process_id)?;
 
         Ok(())
     }
@@ -177,35 +251,16 @@ fn with_shared_speed_state<T>(
     process_id: u32,
     operation: impl FnOnce(&SharedSpeedState) -> Result<T, String>,
 ) -> Result<T, String> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Memory::{FILE_MAP_ALL_ACCESS, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile};
+    use windows::Win32::System::Memory::{FILE_MAP_ALL_ACCESS, OpenFileMappingW};
     use windows::core::PCWSTR;
 
     let mapping_name = shared_state_mapping_name(process_id);
     let mapping_name: Vec<u16> = mapping_name.encode_utf16().chain(std::iter::once(0)).collect();
     let mapping_handle = unsafe { OpenFileMappingW(FILE_MAP_ALL_ACCESS.0, false, PCWSTR(mapping_name.as_ptr())) }
         .map_err(|error| format!("Speed Hack payload mapping for process {process_id} is unavailable: {error}"))?;
-    let mapped_view = unsafe { MapViewOfFile(mapping_handle, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<SharedSpeedState>()) };
-
-    if mapped_view.Value.is_null() {
-        if let Err(error) = unsafe { CloseHandle(mapping_handle) } {
-            return Err(format!("Failed to close the Speed Hack mapping handle for process {process_id}: {error}"));
-        }
-        return Err(format!("Failed to map the Speed Hack state for process {process_id}."));
-    }
-
-    let shared_speed_state = unsafe { &*(mapped_view.Value as *const SharedSpeedState) };
-    let operation_result = operation(shared_speed_state);
-    let unmap_result = unsafe { UnmapViewOfFile(mapped_view) };
-    let close_result = unsafe { CloseHandle(mapping_handle) };
-
-    if let Err(error) = unmap_result {
-        return Err(format!("Failed to unmap the Speed Hack state for process {process_id}: {error}"));
-    }
-    if let Err(error) = close_result {
-        return Err(format!("Failed to close the Speed Hack mapping handle for process {process_id}: {error}"));
-    }
-
+    let mapping = MappedSpeedState::from_owned_handle(mapping_handle, process_id)?;
+    let operation_result = operation(mapping.state());
+    mapping.close(process_id)?;
     operation_result
 }
 
@@ -311,6 +366,8 @@ mod windows_payload {
             return None;
         }
 
+        // SAFETY: setup_speedhack publishes this pointer only after mapping the state, and the
+        // mapping remains alive for the lifetime of the loaded payload.
         Some(unsafe { &*(shared_state_address as *const SharedSpeedState) })
     }
 
@@ -348,9 +405,11 @@ mod windows_payload {
     unsafe extern "system" fn hooked_qpc(performance_count: *mut i64) -> BOOL {
         type QueryPerformanceCounter = unsafe extern "system" fn(*mut i64) -> BOOL;
         let mut real_now = 0;
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: QueryPerformanceCounter = unsafe { std::mem::transmute(ORIG_QPC.load(Ordering::Relaxed) as *const c_void) };
         let result = unsafe { original(&mut real_now) };
         if result.as_bool() && !performance_count.is_null() {
+            // SAFETY: the Windows API requires a non-null output pointer to be writable.
             unsafe { *performance_count = CLOCK_QPC.scale(real_now) };
         }
         result
@@ -358,44 +417,52 @@ mod windows_payload {
 
     unsafe extern "system" fn hooked_gtc64() -> u64 {
         type GetTickCount64 = unsafe extern "system" fn() -> u64;
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: GetTickCount64 = unsafe { std::mem::transmute(ORIG_GTC64.load(Ordering::Relaxed) as *const c_void) };
         CLOCK_GTC64.scale(unsafe { original() } as i64) as u64
     }
 
     unsafe extern "system" fn hooked_gtc32() -> u32 {
         type GetTickCount = unsafe extern "system" fn() -> u32;
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: GetTickCount = unsafe { std::mem::transmute(ORIG_GTC32.load(Ordering::Relaxed) as *const c_void) };
         CLOCK_GTC32.scale(unsafe { original() } as i64) as u32
     }
 
     unsafe extern "system" fn hooked_tgt() -> u32 {
         type TimeGetTime = unsafe extern "system" fn() -> u32;
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: TimeGetTime = unsafe { std::mem::transmute(ORIG_TGT.load(Ordering::Relaxed) as *const c_void) };
         CLOCK_TGT.scale(unsafe { original() } as i64) as u32
     }
 
     unsafe extern "system" fn hooked_ft(file_time: *mut FILETIME) {
         type GetSystemTimeAsFileTime = unsafe extern "system" fn(*mut FILETIME);
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: GetSystemTimeAsFileTime = unsafe { std::mem::transmute(ORIG_FT.load(Ordering::Relaxed) as *const c_void) };
         let mut real_file_time = FILETIME::default();
         unsafe { original(&mut real_file_time) };
         if !file_time.is_null() {
+            // SAFETY: the Windows API requires a non-null output pointer to be writable.
             unsafe { *file_time = i64_to_filetime(CLOCK_FILETIME.scale(filetime_to_i64(real_file_time))) };
         }
     }
 
     unsafe extern "system" fn hooked_precise_ft(file_time: *mut FILETIME) {
         type GetSystemTimePreciseAsFileTime = unsafe extern "system" fn(*mut FILETIME);
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: GetSystemTimePreciseAsFileTime = unsafe { std::mem::transmute(ORIG_PRECISE_FT.load(Ordering::Relaxed) as *const c_void) };
         let mut real_file_time = FILETIME::default();
         unsafe { original(&mut real_file_time) };
         if !file_time.is_null() {
+            // SAFETY: the Windows API requires a non-null output pointer to be writable.
             unsafe { *file_time = i64_to_filetime(CLOCK_PRECISE_FT.scale(filetime_to_i64(real_file_time))) };
         }
     }
 
     unsafe extern "system" fn hooked_sleep(milliseconds: u32) {
         type Sleep = unsafe extern "system" fn(u32);
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: Sleep = unsafe { std::mem::transmute(ORIG_SLEEP.load(Ordering::Relaxed) as *const c_void) };
         unsafe { original(scale_duration_ms(milliseconds)) };
     }
@@ -407,6 +474,7 @@ mod windows_payload {
         timer_proc: TIMERPROC,
     ) -> usize {
         type SetTimer = unsafe extern "system" fn(windows::Win32::Foundation::HWND, usize, u32, TIMERPROC) -> usize;
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: SetTimer = unsafe { std::mem::transmute(ORIG_SET_TIMER.load(Ordering::Relaxed) as *const c_void) };
         unsafe { original(window, event_id, scale_duration_ms(elapse), timer_proc) }
     }
@@ -420,11 +488,13 @@ mod windows_payload {
         resume: BOOL,
     ) -> BOOL {
         type SetWaitableTimer = unsafe extern "system" fn(HANDLE, *const i64, i32, PTIMERAPCROUTINE, *const c_void, BOOL) -> BOOL;
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: SetWaitableTimer = unsafe { std::mem::transmute(ORIG_WAIT_TIMER.load(Ordering::Relaxed) as *const c_void) };
         let speed = read_target_speed().max(0.001);
         let scaled_due_time = if due_time.is_null() {
             None
         } else {
+            // SAFETY: the Windows API requires a readable due-time pointer when it is non-null.
             let raw_due_time = unsafe { *due_time };
             Some(if raw_due_time < 0 {
                 ((raw_due_time as f64) / speed) as i64
@@ -453,11 +523,13 @@ mod windows_payload {
         tolerable_delay: u32,
     ) -> BOOL {
         type SetWaitableTimerEx = unsafe extern "system" fn(HANDLE, *const i64, i32, PTIMERAPCROUTINE, *const c_void, *const REASON_CONTEXT, u32) -> BOOL;
+        // SAFETY: setup_speedhack stores this matching trampoline before enabling the hook.
         let original: SetWaitableTimerEx = unsafe { std::mem::transmute(ORIG_WAIT_TIMER_EX.load(Ordering::Relaxed) as *const c_void) };
         let speed = read_target_speed().max(0.001);
         let scaled_due_time = if due_time.is_null() {
             None
         } else {
+            // SAFETY: the Windows API requires a readable due-time pointer when it is non-null.
             let raw_due_time = unsafe { *due_time };
             Some(if raw_due_time < 0 {
                 ((raw_due_time as f64) / speed) as i64
@@ -516,15 +588,17 @@ mod windows_payload {
             return Err("Failed to map shared speed state.".to_string());
         }
 
+        // SAFETY: MapViewOfFile returns an aligned view covering SharedSpeedState. Windows
+        // zero-initializes new file mappings, so the atomic integer fields start valid.
+        let shared_speed_state = unsafe { &*mapping_view.Value.cast::<SharedSpeedState>() };
         if !mapping_already_exists {
-            unsafe {
-                mapping_view
-                    .Value
-                    .cast::<SharedSpeedState>()
-                    .write(SharedSpeedState::new(1.0));
-            }
+            shared_speed_state
+                .initialization_status
+                .store(super::INITIALIZATION_PENDING, Ordering::Relaxed);
+            shared_speed_state
+                .multiplier_bits
+                .store(1.0_f64.to_bits(), Ordering::Relaxed);
         }
-        let shared_speed_state = unsafe { &*(mapping_view.Value as *const SharedSpeedState) };
         SHARED_MAPPING_HANDLE.store(mapping_handle.0 as u64, Ordering::Release);
         SHARED_PTR.store(mapping_view.Value as u64, Ordering::Release);
 
