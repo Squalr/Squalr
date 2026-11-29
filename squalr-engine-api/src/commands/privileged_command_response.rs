@@ -10,6 +10,7 @@ use crate::commands::registry::registry_response::RegistryResponse;
 use crate::commands::scan::scan_response::ScanResponse;
 use crate::commands::scan_results::scan_results_response::ScanResultsResponse;
 use crate::commands::settings::settings_response::SettingsResponse;
+use crate::commands::speed_hack::speed_hack_response::SpeedHackResponse;
 use crate::commands::struct_scan::struct_scan_response::StructScanResponse;
 use crate::commands::trackable_tasks::trackable_tasks_response::TrackableTasksResponse;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,7 @@ pub enum PrivilegedCommandResponse {
     PointerScan(PointerScanResponse),
     StructScan(StructScanResponse),
     Settings(SettingsResponse),
+    SpeedHack(SpeedHackResponse),
     TrackableTasks(TrackableTasksResponse),
     /// The session could not complete the request.
     Failed {
@@ -53,6 +55,7 @@ impl PrivilegedCommandResponse {
             Self::Project(reply) => reply.failure_message(),
             Self::ProjectItems(reply) => reply.failure_message(),
             Self::Scan(reply) => reply.failure_message(),
+            Self::SpeedHack(reply) => reply.failure_message(),
             Self::PointerScan(reply) => reply.failure_message(),
             _ => None,
         }

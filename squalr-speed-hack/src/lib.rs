@@ -21,10 +21,139 @@ impl SharedSpeedState {
     pub fn multiplier(&self) -> f64 {
         f64::from_bits(self.multiplier_bits.load(std::sync::atomic::Ordering::Acquire))
     }
+
+    pub fn read_multiplier(&self) -> Result<f64, String> {
+        match self.initialization_status.load(std::sync::atomic::Ordering::Acquire) {
+            INITIALIZATION_READY => {
+                let multiplier = self.multiplier();
+                if is_valid_multiplier(multiplier) {
+                    Ok(multiplier)
+                } else {
+                    Err("The shared speed state contains an invalid multiplier.".to_string())
+                }
+            }
+            INITIALIZATION_PENDING => Err("The Speed Hack payload is still initializing.".to_string()),
+            INITIALIZATION_FAILED => Err("The Speed Hack payload failed to initialize.".to_string()),
+            _ => Err("The Speed Hack payload reported an unknown initialization state.".to_string()),
+        }
+    }
+
+    pub fn set_multiplier(
+        &self,
+        multiplier: f64,
+    ) -> Result<(), String> {
+        if !is_valid_multiplier(multiplier) {
+            return Err("Multiplier must be a finite value between 0 and 10000.".to_string());
+        }
+        if self.initialization_status.load(std::sync::atomic::Ordering::Acquire) != INITIALIZATION_READY {
+            return self.read_multiplier().map(|_| ());
+        }
+
+        self.multiplier_bits.store(multiplier.to_bits(), std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+}
+
+fn is_valid_multiplier(multiplier: f64) -> bool {
+    multiplier.is_finite() && (0.0..=10_000.0).contains(&multiplier)
 }
 
 pub fn shared_state_mapping_name(process_id: u32) -> String {
     format!("Local\\SqualrSpeedHack_{}", process_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INITIALIZATION_READY, SharedSpeedState, shared_state_mapping_name};
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn shared_state_rejects_access_until_payload_is_ready() {
+        let shared_state = SharedSpeedState::new(1.0);
+
+        assert!(shared_state.read_multiplier().is_err());
+        assert!(shared_state.set_multiplier(5.0).is_err());
+    }
+
+    #[test]
+    fn shared_state_reads_and_updates_a_valid_multiplier() {
+        let shared_state = SharedSpeedState::new(1.0);
+        shared_state.initialization_status.store(INITIALIZATION_READY, Ordering::Release);
+
+        assert_eq!(shared_state.read_multiplier(), Ok(1.0));
+        assert_eq!(shared_state.set_multiplier(5.0), Ok(()));
+        assert_eq!(shared_state.read_multiplier(), Ok(5.0));
+        assert!(shared_state.set_multiplier(f64::INFINITY).is_err());
+        assert_eq!(shared_state.read_multiplier(), Ok(5.0));
+    }
+
+    #[test]
+    fn shared_state_mapping_name_is_process_scoped() {
+        assert_eq!(shared_state_mapping_name(17), "Local\\SqualrSpeedHack_17");
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn read_multiplier(process_id: u32) -> Result<f64, String> {
+    with_shared_speed_state(process_id, SharedSpeedState::read_multiplier)
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_multiplier(
+    process_id: u32,
+    multiplier: f64,
+) -> Result<(), String> {
+    with_shared_speed_state(process_id, |shared_state| shared_state.set_multiplier(multiplier))
+}
+
+#[cfg(target_os = "windows")]
+fn with_shared_speed_state<T>(
+    process_id: u32,
+    operation: impl FnOnce(&SharedSpeedState) -> Result<T, String>,
+) -> Result<T, String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Memory::{FILE_MAP_ALL_ACCESS, OpenFileMappingW, MapViewOfFile, UnmapViewOfFile};
+    use windows::core::PCWSTR;
+
+    let mapping_name = shared_state_mapping_name(process_id);
+    let mapping_name: Vec<u16> = mapping_name.encode_utf16().chain(std::iter::once(0)).collect();
+    let mapping_handle = unsafe { OpenFileMappingW(FILE_MAP_ALL_ACCESS.0, false, PCWSTR(mapping_name.as_ptr())) }
+        .map_err(|error| format!("Speed Hack payload mapping for process {process_id} is unavailable: {error}"))?;
+    let mapped_view = unsafe { MapViewOfFile(mapping_handle, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<SharedSpeedState>()) };
+
+    if mapped_view.Value.is_null() {
+        if let Err(error) = unsafe { CloseHandle(mapping_handle) } {
+            return Err(format!("Failed to close the Speed Hack mapping handle for process {process_id}: {error}"));
+        }
+        return Err(format!("Failed to map the Speed Hack state for process {process_id}."));
+    }
+
+    let shared_speed_state = unsafe { &*(mapped_view.Value as *const SharedSpeedState) };
+    let operation_result = operation(shared_speed_state);
+    let unmap_result = unsafe { UnmapViewOfFile(mapped_view) };
+    let close_result = unsafe { CloseHandle(mapping_handle) };
+
+    if let Err(error) = unmap_result {
+        return Err(format!("Failed to unmap the Speed Hack state for process {process_id}: {error}"));
+    }
+    if let Err(error) = close_result {
+        return Err(format!("Failed to close the Speed Hack mapping handle for process {process_id}: {error}"));
+    }
+
+    operation_result
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn read_multiplier(_process_id: u32) -> Result<f64, String> {
+    Err("Speed Hack is only available on Windows.".to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_multiplier(
+    _process_id: u32,
+    _multiplier: f64,
+) -> Result<(), String> {
+    Err("Speed Hack is only available on Windows.".to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -33,7 +162,7 @@ mod windows_payload {
     use minhook::MinHook;
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-    use windows::Win32::Foundation::{BOOL, CloseHandle, FILETIME, HANDLE, HINSTANCE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Foundation::{BOOL, CloseHandle, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, HANDLE, HINSTANCE, INVALID_HANDLE_VALUE};
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
     use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_ALL_ACCESS, MapViewOfFile, PAGE_READWRITE};
     use windows::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
@@ -311,23 +440,29 @@ mod windows_payload {
         let process_id = unsafe { GetCurrentProcessId() };
         let mapping_name = shared_state_mapping_name(process_id);
         let mapping_name: Vec<u16> = mapping_name.encode_utf16().chain(std::iter::once(0)).collect();
-        let mapping_handle = unsafe {
+        let mapping_handle_result = unsafe {
             CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
                 None,
                 PAGE_READWRITE,
                 0,
                 std::mem::size_of::<SharedSpeedState>() as u32,
-                w!(""),
+                PCWSTR(mapping_name.as_ptr()),
             )
         };
-        let _ = mapping_name;
-        let mapping_handle = mapping_handle.map_err(|error| format!("Failed to open speed state mapping: {error}"))?;
+        let mapping_already_exists = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
+        let mapping_handle = mapping_handle_result.map_err(|error| format!("Failed to create speed state mapping: {error}"))?;
         let mapping_view = unsafe { MapViewOfFile(mapping_handle, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<SharedSpeedState>()) };
         if mapping_view.Value.is_null() {
+            let _ = unsafe { CloseHandle(mapping_handle) };
             return Err("Failed to map shared speed state.".to_string());
         }
 
+        if !mapping_already_exists {
+            unsafe {
+                mapping_view.Value.cast::<SharedSpeedState>().write(SharedSpeedState::new(1.0));
+            }
+        }
         let shared_speed_state = unsafe { &*(mapping_view.Value as *const SharedSpeedState) };
         SHARED_MAPPING_HANDLE.store(mapping_handle.0 as u64, Ordering::Release);
         SHARED_PTR.store(mapping_view.Value as u64, Ordering::Release);

@@ -110,3 +110,16 @@ pub trait MemoryWriteProvider: Send + Sync {
         values: &[u8],
     ) -> bool;
 }
+
+pub trait SpeedHackProvider: Send + Sync {
+    fn get_multiplier(
+        &self,
+        process_info: &OpenedProcessInfo,
+    ) -> Result<f64, String>;
+
+    fn set_multiplier(
+        &self,
+        process_info: &OpenedProcessInfo,
+        multiplier: f64,
+    ) -> Result<(), String>;
+}
