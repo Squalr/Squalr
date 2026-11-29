@@ -8,8 +8,8 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
-minhook = "0.5"
-windows = { version = "0.58", features = [
+minhook = "0.5.0"
+windows = { version = "0.61.3", features = [
     "Win32_Foundation",
     "Win32_Media",
     "Win32_System_Diagnostics_Debug",

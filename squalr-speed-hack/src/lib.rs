@@ -228,14 +228,14 @@ mod windows_payload {
     use minhook::MinHook;
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-    use windows::Win32::Foundation::{BOOL, CloseHandle, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, HANDLE, HINSTANCE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, HANDLE, HINSTANCE, INVALID_HANDLE_VALUE};
     use windows::Win32::System::Diagnostics::Debug::OutputDebugStringA;
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
     use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_ALL_ACCESS, MapViewOfFile, PAGE_READWRITE};
     use windows::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
     use windows::Win32::System::Threading::{CreateThread, GetCurrentProcessId, PTIMERAPCROUTINE, REASON_CONTEXT, THREAD_CREATION_FLAGS};
     use windows::Win32::UI::WindowsAndMessaging::TIMERPROC;
-    use windows::core::{PCSTR, PCWSTR, s, w};
+    use windows::core::{BOOL, PCSTR, PCWSTR, s, w};
 
     static SHARED_PTR: AtomicU64 = AtomicU64::new(0);
     static SHARED_MAPPING_HANDLE: AtomicU64 = AtomicU64::new(0);
