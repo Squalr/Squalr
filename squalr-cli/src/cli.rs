@@ -5,8 +5,7 @@ use squalr_engine_api::commands::command_line::{CommandLineCommand, CommandLineP
 use squalr_engine_api::commands::privileged_command::PrivilegedCommand;
 use squalr_engine_api::commands::unprivileged_command::UnprivilegedCommand;
 use squalr_engine_session::engine_unprivileged_state::EngineUnprivilegedState;
-use std::io;
-use std::io::Write;
+use std::io::{self, BufRead, Write};
 use std::sync::{Arc, mpsc};
 
 pub struct Cli {}
@@ -21,6 +20,7 @@ enum ParsedInput {
 impl Cli {
     pub fn run_loop(engine_unprivileged_state: &Arc<EngineUnprivilegedState>) {
         let stdin = io::stdin();
+        let mut stdin_lock = stdin.lock();
         let mut stdout = io::stdout();
 
         loop {
@@ -29,14 +29,25 @@ impl Cli {
                 break;
             }
 
-            let mut input = String::new();
-            if let Err(error) = stdin.read_line(&mut input) {
-                log::error!("Error reading input {}", error);
+            let Some(input) = Self::read_next_input_line(&mut stdin_lock) else {
                 break;
-            }
+            };
 
             if !Self::handle_input(engine_unprivileged_state, input.trim()) {
                 break;
+            }
+        }
+    }
+
+    /// Reads the next line from `input_reader`, returning `None` on EOF or read error.
+    fn read_next_input_line<R: BufRead>(input_reader: &mut R) -> Option<String> {
+        let mut input = String::new();
+        match input_reader.read_line(&mut input) {
+            Ok(0) => None,
+            Ok(_) => Some(input),
+            Err(error) => {
+                log::error!("Error reading input {}", error);
+                None
             }
         }
     }
@@ -371,5 +382,13 @@ mod tests {
         let parsed_input = Cli::parse_input("project list", CommandInputMode::Session).expect("Expected project list command to parse successfully");
 
         assert!(matches!(parsed_input, ParsedInput::UnprivilegedCommand(UnprivilegedCommand::Project(_))));
+    }
+
+    #[test]
+    fn read_next_input_line_returns_none_on_eof() {
+        let mut input_cursor = std::io::Cursor::new(b"process list\n");
+
+        assert_eq!(Cli::read_next_input_line(&mut input_cursor).as_deref(), Some("process list\n"));
+        assert_eq!(Cli::read_next_input_line(&mut input_cursor), None);
     }
 }

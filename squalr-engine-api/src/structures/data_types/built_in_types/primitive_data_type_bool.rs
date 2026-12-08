@@ -96,7 +96,10 @@ impl PrimitiveDataTypeBool {
         bool_primitive_size: u64,
     ) -> Result<AnonymousValueString, DataTypeError> {
         let element_size = bool_primitive_size as usize;
-        let array_size = value_bytes.len() % element_size;
+        if element_size == 0 {
+            return Err(DataTypeError::ParseError(String::from("Boolean primitive size cannot be zero.")));
+        }
+        let array_size = value_bytes.len() / element_size;
         let container_type = if array_size > 1 {
             ContainerType::ArrayFixed(array_size as u64)
         } else {
@@ -157,6 +160,7 @@ impl PrimitiveDataTypeBool {
 mod tests {
     use super::PrimitiveDataTypeBool;
     use crate::structures::data_values::anonymous_value_string_format::AnonymousValueStringFormat;
+    use crate::structures::data_values::container_type::ContainerType;
 
     #[test]
     fn anonymize_bool_format_uses_true_false_strings() {
@@ -164,6 +168,7 @@ mod tests {
         let value_string = PrimitiveDataTypeBool::anonymize::<u8>(&value_bytes, false, AnonymousValueStringFormat::Bool, 1).unwrap();
 
         assert_eq!(value_string.get_anonymous_value_string(), "false, true");
+        assert_eq!(value_string.get_container_type(), ContainerType::ArrayFixed(2));
     }
 
     #[test]
