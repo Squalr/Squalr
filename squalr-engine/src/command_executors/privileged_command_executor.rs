@@ -58,6 +58,7 @@ impl ExecutableCommandPrivileged for PrivilegedCommand {
             PrivilegedCommand::PointerScan(command) => command.execute(engine_privileged_state),
             PrivilegedCommand::StructScan(command) => command.execute(engine_privileged_state),
             PrivilegedCommand::Settings(command) => command.execute(engine_privileged_state),
+            PrivilegedCommand::SpeedHack(command) => command.execute(engine_privileged_state),
             PrivilegedCommand::TrackableTasks(command) => command.execute(engine_privileged_state),
         }
     }

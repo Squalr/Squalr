@@ -12,6 +12,7 @@ use crate::views::pointer_scanner::pointer_scanner_view::PointerScannerView;
 use crate::views::process_selector::process_selector_view::ProcessSelectorView;
 use crate::views::project_explorer::project_explorer_view::ProjectExplorerView;
 use crate::views::settings::settings_view::SettingsView;
+use crate::views::speed_hack::speed_hack_view::SpeedHackView;
 use crate::views::struct_viewer::struct_viewer_view::StructViewerView;
 use crate::views::symbol_layout_editor::symbol_layout_editor_view::SymbolLayoutEditorView;
 use crate::views::symbol_resolver_editor::symbol_resolver_editor_view::SymbolResolverEditorView;
@@ -57,6 +58,7 @@ impl MainToolbarView {
         let docking_manager_for_plugins = app_context.docking_manager.clone();
         let docking_manager_for_element_scanner = app_context.docking_manager.clone();
         let docking_manager_for_settings = app_context.docking_manager.clone();
+        let docking_manager_for_speed_hack = app_context.docking_manager.clone();
 
         let menus = vec![
             ToolbarHeaderItemData {
@@ -254,6 +256,19 @@ impl MainToolbarView {
                             None
                         })),
                     ),
+                    ToolbarMenuItemData::new(
+                        SpeedHackView::WINDOW_ID,
+                        "Speed Hack",
+                        Some(Box::new(move || {
+                            if let Ok(docking_manager) = docking_manager_for_speed_hack.read() {
+                                if let Some(docked_node) = docking_manager.get_node_by_id(SpeedHackView::WINDOW_ID) {
+                                    return Some(docked_node.is_visible());
+                                }
+                            }
+
+                            None
+                        })),
+                    ),
                 ]
                 .into(),
             },
@@ -337,6 +352,7 @@ impl Widget for MainToolbarView {
             | PluginsView::WINDOW_ID
             | ElementScannerView::WINDOW_ID
             | SettingsView::WINDOW_ID
+            | SpeedHackView::WINDOW_ID
             // | "window_disassembly"
             // | "window_code_tracer"
             => {

@@ -8,7 +8,9 @@ use squalr_engine_api::structures::processes::opened_process_info::OpenedProcess
 use squalr_engine_api::structures::processes::process_info::ProcessInfo;
 use squalr_engine_api::structures::structs::valued_struct::ValuedStruct;
 use squalr_engine_targets::PageRetrievalMode;
-pub use squalr_engine_targets::{MemoryQueryProvider, MemoryReadProvider, MemoryWriteProvider, ProcessQueryError, ProcessQueryOptions, ProcessQueryProvider};
+pub use squalr_engine_targets::{
+    MemoryQueryProvider, MemoryReadProvider, MemoryWriteProvider, ProcessQueryError, ProcessQueryOptions, ProcessQueryProvider, SpeedHackProvider,
+};
 use squalr_engine_targets_native::memory_queryer::memory_queryer::MemoryQueryer;
 use squalr_engine_targets_native::memory_queryer::memory_queryer_trait::MemoryQueryerTrait;
 use squalr_engine_targets_native::memory_reader::MemoryReader;
@@ -26,6 +28,7 @@ pub struct EngineOsProviders {
     pub memory_query: Arc<dyn MemoryQueryProvider>,
     pub memory_read: Arc<dyn MemoryReadProvider>,
     pub memory_write: Arc<dyn MemoryWriteProvider>,
+    pub speed_hack: Arc<dyn SpeedHackProvider>,
     memory_view_router: Option<Arc<MemoryViewRouter>>,
 }
 
@@ -42,8 +45,17 @@ impl EngineOsProviders {
             memory_query,
             memory_read,
             memory_write,
+            speed_hack: Arc::new(squalr_engine_targets_native::speed_hack_controller::SpeedHackController),
             memory_view_router: None,
         }
+    }
+
+    pub fn with_speed_hack_provider(
+        mut self,
+        speed_hack: Arc<dyn SpeedHackProvider>,
+    ) -> Self {
+        self.speed_hack = speed_hack;
+        self
     }
 
     pub fn with_memory_view_routing(
@@ -57,6 +69,7 @@ impl EngineOsProviders {
             memory_query,
             memory_read,
             memory_write,
+            speed_hack,
             memory_view_router: _,
         } = self;
         let base_memory_query = memory_query.clone();
@@ -71,6 +84,7 @@ impl EngineOsProviders {
                 memory_view_router.clone(),
             )),
             memory_write: Arc::new(RoutedMemoryWriteProvider::new(memory_write, base_memory_query, memory_view_router.clone())),
+            speed_hack,
             memory_view_router: Some(memory_view_router.clone()),
         }
     }
@@ -108,6 +122,7 @@ impl Default for EngineOsProviders {
             memory_query: Arc::new(DefaultMemoryQueryProvider {}),
             memory_read: Arc::new(DefaultMemoryReadProvider {}),
             memory_write: Arc::new(DefaultMemoryWriteProvider {}),
+            speed_hack: Arc::new(squalr_engine_targets_native::speed_hack_controller::SpeedHackController),
             memory_view_router: None,
         }
     }

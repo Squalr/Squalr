@@ -22,6 +22,7 @@ thiserror = "2.0.18"
 zip = { version = "7.4.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+squalr-speed-hack = { path = "../squalr-speed-hack" }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Graphics_Gdi",
     "Win32_Foundation",
