@@ -83,6 +83,14 @@ impl ElementScanFilterRule for RuleMapScanType {
             return;
         }
 
+        // Overlapping vector scans step through each alignment offset inside of a single element, which only reaches every aligned address
+        // when the element size is a multiple of the alignment. This is not the case for 24-bit integers with a 2-byte alignment.
+        if data_type_size_bytes > memory_alignment_size && !data_type_size_bytes.is_multiple_of(memory_alignment_size) {
+            snapshot_filter_element_scan_plan.set_planned_scan_type(PlannedScanType::Scalar(PlannedScanTypeScalar::ScalarIterative));
+
+            return;
+        }
+
         // Rather than using the snapshot_region_filter.get_region_size() directly, we try to be smart about ensuring
         // There is enough space to actually read a full vector of elements.
         // For example, if scanning for i32, 1-byte aligned, a single region of 64 bytes is not actually very helpful.

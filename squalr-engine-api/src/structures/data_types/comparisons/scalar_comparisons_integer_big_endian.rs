@@ -1,7 +1,7 @@
 use crate::structures::scanning::comparisons::scan_function_scalar::{ScalarCompareFnDelta, ScalarCompareFnImmediate, ScalarCompareFnRelative};
 use crate::structures::scanning::constraints::scan_constraint::ScanConstraint;
-use num_traits::{PrimInt, WrappingAdd, WrappingMul, WrappingSub};
-use std::ops::{BitAnd, BitOr, BitXor, Div, Rem, Shl, Shr};
+use num_traits::{CheckedDiv, CheckedRem, PrimInt, WrappingAdd, WrappingMul, WrappingSub};
+use std::ops::{BitAnd, BitOr, BitXor, Shl, Shr};
 use std::ptr;
 use std::sync::Arc;
 
@@ -180,7 +180,7 @@ impl ScalarComparisonsIntegerBigEndian {
         }))
     }
 
-    pub fn get_compare_divided_by<PrimitiveType: Copy + PartialEq + PrimInt + Div<Output = PrimitiveType> + Default + Send + Sync + 'static>(
+    pub fn get_compare_divided_by<PrimitiveType: Copy + PartialEq + PrimInt + CheckedDiv + Default + Send + Sync + 'static>(
         scan_constraint: &ScanConstraint
     ) -> Option<ScalarCompareFnDelta> {
         let immediate_value = scan_constraint.get_data_value();
@@ -195,13 +195,16 @@ impl ScalarComparisonsIntegerBigEndian {
         Some(Arc::new(move |current_value_ptr, previous_value_ptr| {
             let current_value = PrimitiveType::swap_bytes(unsafe { ptr::read_unaligned(current_value_ptr as *const PrimitiveType) });
             let previous_value = PrimitiveType::swap_bytes(unsafe { ptr::read_unaligned(previous_value_ptr as *const PrimitiveType) });
-            let target_value = previous_value.div(delta_value);
+            // The minimum signed value divided by -1 overflows, and wraps back around to itself.
+            let target_value = previous_value
+                .checked_div(&delta_value)
+                .unwrap_or(previous_value);
 
             current_value == target_value
         }))
     }
 
-    pub fn get_compare_modulo_by<PrimitiveType: Copy + PartialEq + PrimInt + Rem<Output = PrimitiveType> + Default + Send + Sync + 'static>(
+    pub fn get_compare_modulo_by<PrimitiveType: Copy + PartialEq + PrimInt + CheckedRem + Default + Send + Sync + 'static>(
         scan_constraint: &ScanConstraint
     ) -> Option<ScalarCompareFnDelta> {
         let immediate_value = scan_constraint.get_data_value();
@@ -216,7 +219,8 @@ impl ScalarComparisonsIntegerBigEndian {
         Some(Arc::new(move |current_value_ptr, previous_value_ptr| {
             let current_value = PrimitiveType::swap_bytes(unsafe { ptr::read_unaligned(current_value_ptr as *const PrimitiveType) });
             let previous_value = PrimitiveType::swap_bytes(unsafe { ptr::read_unaligned(previous_value_ptr as *const PrimitiveType) });
-            let target_value = previous_value.rem(delta_value);
+            // The minimum signed value modulo -1 overflows, and has no remainder.
+            let target_value = previous_value.checked_rem(&delta_value).unwrap_or_default();
 
             current_value == target_value
         }))
