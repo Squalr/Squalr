@@ -20,34 +20,34 @@ impl<const N: usize> ScannerVectorSparse<N>
 where
     VectorLaneCount<N>: VectorComparer<N> + GetVectorFunction<N>,
 {
-    // This mask automatically captures all in-between elements. For example, scanning for Byte 0 with an alignment of 2-bytes
-    // against <0, 24, 0, 43> would all return true, due to this mask of <0, 255, 0, 255>. Scan results will automatically skip
+    // This mask keeps the first byte of each aligned element, and discards everything in between. For example, scanning for Byte 0 with an alignment
+    // of 2-bytes against <0, 24, 0, 43> would all return true, due to this mask of <255, 0, 255, 0>. Scan results will automatically skip
     // over the unwanted elements based on alignment. In fact, we do NOT want to break this into two separate snapshot regions,
     // since this would be incredibly inefficient. So in this example, we would return a single snapshot region of size 4, and the scan results would iterate by 2.
     pub fn get_sparse_mask(memory_alignment: MemoryAlignment) -> Simd<u8, N> {
         match memory_alignment {
             // This will produce a byte pattern of <0xFF, 0xFF...>.
             MemoryAlignment::Alignment1 => Simd::<u8, N>::splat(0xFF),
-            // This will produce a byte pattern of <0x00, 0xFF...>.
+            // This will produce a byte pattern of <0xFF, 0x00...>.
             MemoryAlignment::Alignment2 => {
                 let mut mask = [0u8; N];
-                for index in (1..N).step_by(2) {
+                for index in (0..N).step_by(2) {
                     mask[index] = 0xFF;
                 }
                 Simd::from_array(mask)
             }
-            // This will produce a byte pattern of <0x00, 0x00, 0x00, 0xFF...>.
+            // This will produce a byte pattern of <0xFF, 0x00, 0x00, 0x00...>.
             MemoryAlignment::Alignment4 => {
                 let mut mask = [0u8; N];
-                for index in (3..N).step_by(4) {
+                for index in (0..N).step_by(4) {
                     mask[index] = 0xFF;
                 }
                 Simd::from_array(mask)
             }
-            // This will produce a byte pattern of <0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF...>.
+            // This will produce a byte pattern of <0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00...>.
             MemoryAlignment::Alignment8 => {
                 let mut mask = [0u8; N];
-                for index in (7..N).step_by(8) {
+                for index in (0..N).step_by(8) {
                     mask[index] = 0xFF;
                 }
                 Simd::from_array(mask)
@@ -138,7 +138,7 @@ where
                     // Compare as many full vectors as we can.
                     for index in 0..vectorizable_iterations {
                         let current_values_pointer = unsafe { current_values_pointer.add((index * vectorization_plan.vector_size_in_bytes) as usize) };
-                        let compare_result = compare_func(current_values_pointer);
+                        let compare_result = compare_func(current_values_pointer) & true_mask;
 
                         Self::encode_results(&compare_result, &mut run_length_encoder, memory_alignment_size, true_mask, false_mask);
                     }
@@ -148,7 +148,7 @@ where
                     for index in 0..vectorizable_iterations {
                         let current_values_pointer = unsafe { current_values_pointer.add((index * vectorization_plan.vector_size_in_bytes) as usize) };
                         let previous_values_pointer = unsafe { previous_values_pointer.add((index * vectorization_plan.vector_size_in_bytes) as usize) };
-                        let compare_result = compare_func(current_values_pointer, previous_values_pointer);
+                        let compare_result = compare_func(current_values_pointer, previous_values_pointer) & true_mask;
 
                         Self::encode_results(&compare_result, &mut run_length_encoder, memory_alignment_size, true_mask, false_mask);
                     }

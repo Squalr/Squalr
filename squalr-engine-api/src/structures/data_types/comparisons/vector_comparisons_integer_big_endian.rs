@@ -239,8 +239,9 @@ impl VectorComparisonsIntegerBigEndian {
             let current_values = SimdInt::swap_bytes(Simd::from_array(unsafe {
                 ptr::read_unaligned(current_values_ptr as *const [PrimitiveType; E])
             }));
-            let previous_values: Simd<PrimitiveType, E> =
-                SimdInt::swap_bytes(Simd::splat(unsafe { ptr::read_unaligned(previous_values_ptr as *const PrimitiveType) }));
+            let previous_values = SimdInt::swap_bytes(Simd::from_array(unsafe {
+                ptr::read_unaligned(previous_values_ptr as *const [PrimitiveType; E])
+            }));
 
             VectorGenerics::transmute_mask(current_values.simd_gt(previous_values))
         }))
@@ -256,8 +257,9 @@ impl VectorComparisonsIntegerBigEndian {
             let current_values = SimdUint::swap_bytes(Simd::from_array(unsafe {
                 ptr::read_unaligned(current_values_ptr as *const [PrimitiveType; E])
             }));
-            let previous_values: Simd<PrimitiveType, E> =
-                SimdUint::swap_bytes(Simd::splat(unsafe { ptr::read_unaligned(previous_values_ptr as *const PrimitiveType) }));
+            let previous_values = SimdUint::swap_bytes(Simd::from_array(unsafe {
+                ptr::read_unaligned(previous_values_ptr as *const [PrimitiveType; E])
+            }));
 
             VectorGenerics::transmute_mask(current_values.simd_gt(previous_values))
         }))
@@ -273,8 +275,9 @@ impl VectorComparisonsIntegerBigEndian {
             let current_values = SimdInt::swap_bytes(Simd::from_array(unsafe {
                 ptr::read_unaligned(current_values_ptr as *const [PrimitiveType; E])
             }));
-            let previous_values: Simd<PrimitiveType, E> =
-                SimdInt::swap_bytes(Simd::splat(unsafe { ptr::read_unaligned(previous_values_ptr as *const PrimitiveType) }));
+            let previous_values = SimdInt::swap_bytes(Simd::from_array(unsafe {
+                ptr::read_unaligned(previous_values_ptr as *const [PrimitiveType; E])
+            }));
 
             VectorGenerics::transmute_mask(current_values.simd_lt(previous_values))
         }))
@@ -290,8 +293,9 @@ impl VectorComparisonsIntegerBigEndian {
             let current_values = SimdUint::swap_bytes(Simd::from_array(unsafe {
                 ptr::read_unaligned(current_values_ptr as *const [PrimitiveType; E])
             }));
-            let previous_values: Simd<PrimitiveType, E> =
-                SimdUint::swap_bytes(Simd::splat(unsafe { ptr::read_unaligned(previous_values_ptr as *const PrimitiveType) }));
+            let previous_values = SimdUint::swap_bytes(Simd::from_array(unsafe {
+                ptr::read_unaligned(previous_values_ptr as *const [PrimitiveType; E])
+            }));
 
             VectorGenerics::transmute_mask(current_values.simd_lt(previous_values))
         }))

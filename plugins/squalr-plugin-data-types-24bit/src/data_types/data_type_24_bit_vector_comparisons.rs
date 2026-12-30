@@ -613,8 +613,7 @@ mod tests {
         assert_eq!(compare_mask, [0xFF, 0, 0, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0, 0xFF, 0, 0, 0]);
     }
 
-    #[test]
-    fn planner_keeps_i24_on_vector_path_when_vector_compare_exists() {
+    fn plan_i24_equal_scan(memory_alignment: MemoryAlignment) -> PlannedScanType {
         let symbol_registry = SymbolRegistry::new();
         assert!(symbol_registry.register_data_type(Arc::new(DataTypeI24)));
 
@@ -635,14 +634,10 @@ mod tests {
         snapshot_region.current_values = vec![0u8; 128];
 
         let snapshot_region_filter = SnapshotRegionFilter::new(0x1000, 128);
-        let snapshot_region_filter_collection = SnapshotRegionFilterCollection::new(
-            &symbol_registry,
-            vec![vec![snapshot_region_filter.clone()]],
-            data_type_ref,
-            MemoryAlignment::Alignment1,
-        );
+        let snapshot_region_filter_collection =
+            SnapshotRegionFilterCollection::new(&symbol_registry, vec![vec![snapshot_region_filter.clone()]], data_type_ref, memory_alignment);
         let mut snapshot_filter_element_scan_plan =
-            SnapshotFilterElementScanPlan::new(&scan_constraint_finalized, MemoryAlignment::Alignment1, FloatingPointTolerance::default());
+            SnapshotFilterElementScanPlan::new(&scan_constraint_finalized, memory_alignment, FloatingPointTolerance::default());
 
         RuleMapScanType {}.map_parameters(
             &symbol_registry,
@@ -653,9 +648,19 @@ mod tests {
             &mut snapshot_filter_element_scan_plan,
         );
 
-        assert!(matches!(
-            snapshot_filter_element_scan_plan.get_planned_scan_type(),
-            PlannedScanType::Vector(_, _)
-        ));
+        snapshot_filter_element_scan_plan
+            .get_planned_scan_type()
+            .clone()
+    }
+
+    #[test]
+    fn planner_keeps_i24_on_vector_path_when_vector_compare_exists() {
+        assert!(matches!(plan_i24_equal_scan(MemoryAlignment::Alignment1), PlannedScanType::Vector(_, _)));
+    }
+
+    #[test]
+    fn planner_moves_two_byte_aligned_i24_off_vector_path() {
+        // The overlapping vector scanner can only visit every aligned address when the element size is a multiple of the alignment.
+        assert!(matches!(plan_i24_equal_scan(MemoryAlignment::Alignment2), PlannedScanType::Scalar(_)));
     }
 }

@@ -1,7 +1,7 @@
 use crate::structures::data_types::generics::vector_generics::VectorGenerics;
 use crate::structures::scanning::comparisons::scan_function_vector::{VectorCompareFnDelta, VectorCompareFnImmediate, VectorCompareFnRelative};
 use crate::structures::scanning::constraints::scan_constraint::ScanConstraint;
-use std::ops::{Add, BitAnd, BitOr, BitXor, Mul, Rem, Shl, Shr, Sub};
+use std::ops::{Add, BitAnd, BitOr, BitXor, Div, Mul, Rem, Shl, Shr, Sub};
 use std::ptr;
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::{Simd, SimdElement};
@@ -229,7 +229,7 @@ impl VectorComparisonsInteger {
         scan_constraint: &ScanConstraint
     ) -> Option<VectorCompareFnDelta<N>>
     where
-        Simd<PrimitiveType, E>: SimdPartialEq + Mul<Simd<PrimitiveType, E>, Output = Simd<PrimitiveType, E>>,
+        Simd<PrimitiveType, E>: SimdPartialEq + Div<Simd<PrimitiveType, E>, Output = Simd<PrimitiveType, E>>,
     {
         let immediate_value = scan_constraint.get_data_value();
         let delta_value_ptr = immediate_value.as_ptr();
@@ -245,7 +245,7 @@ impl VectorComparisonsInteger {
         Some(Arc::new(move |current_values_ptr, previous_values_ptr| {
             let current_values = Simd::from_array(unsafe { ptr::read_unaligned(current_values_ptr as *const [PrimitiveType; E]) });
             let previous_values = Simd::from_array(unsafe { ptr::read_unaligned(previous_values_ptr as *const [PrimitiveType; E]) });
-            let target_values = previous_values.mul(delta_value);
+            let target_values = previous_values.div(delta_value);
 
             VectorGenerics::transmute_mask(current_values.simd_eq(target_values))
         }))
